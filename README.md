@@ -105,6 +105,16 @@ Ver `src/lib/mgpBridge.ts` (el lado Node: spawn del subproceso, cola de comandos
 renovación, tope de cola) y `bridge/bridge.py` (el lado Python: Scrapling + la llamada
 real).
 
+### Solver alternativo: ZenRows
+
+`MGP_BRIDGE_SOLVER=zenrows` cambia quién resuelve el Turnstile: en vez del Chromium local,
+una sesión de browser hosteada por [ZenRows](https://www.zenrows.com) (`bridge/bridge_zenrows.py`).
+Se capturan `cf_clearance` + `PHPSESSID` + User-Agent, la sesión remota se cierra, y cada
+request se repite con `curl_cffi`. No hace falta Chromium ni Scrapling instalados, pero sí
+`ZENROWS_API_KEY` y un plan que incluya el servicio de browser: sin eso cada init vuelve
+`402 AUTH012` y todas las requests terminan en 502. El default es `scrapling`, aunque
+`ZENROWS_API_KEY` esté seteada. El protocolo con Node es el mismo en los dos modos.
+
 ### Fast path con `curl_cffi` (experimental, apagado por default)
 
 Esa serialización es hoy el cuello de botella real: medido en producción sobre 30 días,
@@ -149,7 +159,10 @@ captura credenciales en el init ni importa nada del fast path.
 ### A. PC / servidor Linux
 
 Hace falta Node 22+ y Python 3.10+ (no hace falta Chrome del sistema: patchright baja su
-propio Chromium). El bridge corre en un venv aparte, en `bridge/`:
+propio Chromium). Ojo en macOS: el `python3` del sistema es 3.9 y Scrapling no instala ahí.
+`setup:bridge` busca solo el primer Python >= 3.10 del PATH (`python3.13` … `python3`), y
+se le puede pasar uno a mano con `PYTHON=/ruta/a/python3.12 npm run setup:bridge`. El
+bridge corre en un venv aparte, en `bridge/`:
 
 ```bash
 npm install
@@ -157,10 +170,10 @@ npm run setup:bridge   # crea bridge/.venv, instala Scrapling y baja Chromium
 npm start
 ```
 
-`setup:bridge` es un atajo de:
+`setup:bridge` (`bridge/setup.sh`) es un atajo de:
 
 ```bash
-python3 -m venv bridge/.venv
+python3.12 -m venv bridge/.venv   # cualquier Python >= 3.10
 bridge/.venv/bin/pip install -r bridge/requirements.txt
 bridge/.venv/bin/patchright install chromium
 ```
@@ -227,8 +240,10 @@ debería hacer falta si Debian arm64 sigue estando soportado, pero queda como pl
 | `PORT` / `HOST` | `4000` / `0.0.0.0` | Dónde escucha |
 | `MGP_TRANSPORT` | `web` | `web` (WS web vía bridge) o `v670` (app Cordova, hoy bloqueado) |
 | `ADMIN_TOKEN` | — | Habilita `POST /admin/bridge/restart`. Sin esto, el endpoint responde 403 |
+| `MGP_BRIDGE_SOLVER` | `scrapling` | Quién resuelve el Turnstile: `scrapling` (Chromium local headless) o `zenrows` (browser hosteado, necesita `ZENROWS_API_KEY` con el servicio de browser en el plan) |
+| `ZENROWS_API_KEY` | — | Sólo con `MGP_BRIDGE_SOLVER=zenrows` |
 | `MGP_BRIDGE_PYTHON` | `bridge/.venv/bin/python3` | Ruta al intérprete Python del bridge |
-| `MGP_CHALLENGE_TIMEOUT_MS` | `90000` | Techo para resolver el Turnstile (medido: ~10s en una PC) |
+| `MGP_CHALLENGE_TIMEOUT_MS` | `90000` | Techo para resolver el Turnstile (medido: ~10s en una PC, ~23s en un Mac en dic. 2026 cuando el Turnstile sale "interactive" y hay que resolverlo dos veces) |
 | `MGP_BRIDGE_FETCH_TIMEOUT_MS` | `15000` | Timeout de cada request a `webWS.php` vía el bridge |
 | `MGP_BRIDGE_RENEW_MS` | `540000` (9 min) | Cada cuánto renueva **si la clearance no dice cuándo vence**. Con vencimiento conocido manda ese |
 | `MGP_BRIDGE_RENEW_MARGIN_MS` | `30000` (30 s) | Cuánto antes del vencimiento de `cf_clearance` se renueva. Corto a propósito: Cloudflare no da cookie nueva mientras la vieja siga válida |

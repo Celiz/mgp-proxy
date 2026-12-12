@@ -22,10 +22,20 @@ fetch() de Node. Si Cloudflare igual la rechaza, esa request cae al camino de
 siempre y el atajo se apaga hasta el próximo init: se pierde velocidad, nunca
 capacidad.
 
+Hay un segundo solver, ZenRows (bridge_zenrows.py), que resuelve el Turnstile en
+un navegador hosteado por ellos en vez de un Chromium local. Se elige con
+MGP_BRIDGE_SOLVER=zenrows; el default es Scrapling, que no necesita cuenta ni
+créditos (el plan de ZenRows tiene que incluir el servicio de browser, si no
+cada init vuelve 402 AUTH012). Este archivo sigue siendo el entrypoint en los
+dos casos: main() despacha antes de importar nada de Scrapling, así que el modo
+ZenRows anda sin Scrapling instalado.
+
 Protocolo: una línea JSON por comando en stdin, una línea JSON de respuesta
 por stdout. No hay pipelining -- quien hable con este proceso debe esperar la
 respuesta antes de mandar el siguiente comando (lo serializa mgpBridge.ts).
 """
+
+from __future__ import annotations
 
 import os
 import time
@@ -36,8 +46,6 @@ import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from scrapling.fetchers import StealthySession
-
 try:
     from curl_cffi import requests as curl_requests
 except ImportError:  # el fast path es opcional: sin la lib se sigue por el navegador
@@ -47,6 +55,11 @@ ENTRY_URL = "https://appsl.mardelplata.gob.ar/app_cuando_llega/web/cuando.php"
 REFERER_URL = "https://appsl.mardelplata.gob.ar/app_cuando_llega/cuando.php"
 WS_URL = "https://appsl.mardelplata.gob.ar/app_cuando_llega/webWS.php"
 ORIGIN = "https://appsl.mardelplata.gob.ar"
+
+# Quién resuelve el Turnstile: "scrapling" (default, Chromium local headless vía
+# patchright) o "zenrows" (navegador hosteado, ver bridge_zenrows.py).
+SOLVERS = ("scrapling", "zenrows")
+SOLVER = os.environ.get("MGP_BRIDGE_SOLVER", "").strip().lower() or "scrapling"
 
 # Fast path: repetir las requests con curl_cffi en vez de pasarlas por el
 # navegador. Apagado por default -- así, este archivo hace exactamente lo mismo
@@ -186,6 +199,9 @@ class Bridge:
                 return renovada
 
         self.close()
+
+        # Import tardío: el modo ZenRows no necesita Scrapling instalado.
+        from scrapling.fetchers import StealthySession
 
         t0 = time.monotonic()
         log("Starting StealthySession...")
@@ -568,8 +584,16 @@ def atender_fast(bridge: "Bridge", body: str, msg_id):
 
 
 def main():
+    if SOLVER not in SOLVERS:
+        log(f"MGP_BRIDGE_SOLVER={SOLVER!r} no existe (opciones: {', '.join(SOLVERS)}), uso scrapling")
+    elif SOLVER == "zenrows":
+        import bridge_zenrows
+
+        bridge_zenrows.main()
+        return
+
     bridge = Bridge()
-    log("Bridge ready")
+    log("Bridge ready (Scrapling/patchright resuelve el Turnstile)")
     if FAST_FETCH:
         log(f"fast path prendido (MGP_BRIDGE_FAST_FETCH), curl_cffi={'ok' if curl_requests else 'FALTA'}")
         log(f"fast workers: {FAST_WORKERS}")
