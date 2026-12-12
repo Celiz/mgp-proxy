@@ -12,3 +12,10 @@ bridge/.venv/
 # `git pull` en el celu choque contra lo que el proxy acaba de guardar.
 src/data/stats.json
 src/data/analytics-local.json
+# Zenrows CLI (do not commit secrets or run artifacts)
+.zenrows/secrets.json
+.zenrows/config.json
+.zenrows/account.json
+.zenrows/runs/
+.zenrows/traces/
+.zenrows/logs/
